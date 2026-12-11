@@ -1,4 +1,4 @@
-package tn.esprit.autoloc.autolocapi.domain;
+package tn.esprit.autoloc.domain;
 import java.util.List;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;

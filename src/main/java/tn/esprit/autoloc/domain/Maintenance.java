@@ -1,5 +1,4 @@
-package tn.esprit.autoloc.autolocapi.domain;
-
+package tn.esprit.autoloc.domain;
 
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -14,26 +13,20 @@ import java.time.LocalDate;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
-public class Reservation {
+public class Maintenance {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long idReservation;
+    private Long idMaintenance;
 
     private LocalDate dateDebut;
     private LocalDate dateFin;
+    private String description;
 
-    @Enumerated(EnumType.STRING)
-    private StatutReservation statut;
-
-    @ManyToOne (fetch = FetchType.LAZY)
-    @JoinColumn(name = "id_client")
-    private Client client;
-
-    @ManyToOne
+    @ManyToOne(
+            fetch = FetchType.LAZY,
+            cascade = CascadeType.PERSIST
+    )
     @JoinColumn(name = "id_vehicule")
     private Vehicule vehicule;
-
-    @OneToOne(mappedBy = "reservation")
-    private Contrat contrat;
 }
