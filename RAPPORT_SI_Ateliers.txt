@@ -1,0 +1,452 @@
+==============================================================================
+ RAPPORT - ATELIERS SI (ASI II - Spring) - Projet "autoloc-api"
+ Etude de cas : AutoLoc (location de voitures)
+ Genere pour t'aider a comprendre TOUT le travail fait et le cours derriere.
+==============================================================================
+
+------------------------------------------------------------------------------
+0. RESUME EN UNE PHRASE
+------------------------------------------------------------------------------
+Les entites (Atelier 1) et les associations (Atelier 2) etaient deja faites.
+J'ai complete TOUTE la suite pour obtenir une application en couches complete,
+sous le package de base tn.esprit.autoloc :
+
+   domain -> repository -> service -> web (controller + dto) + config
+
+Concretement :
+  - Couche REPOSITORY (chapitre 5, JpaRepository) : 9 interfaces I...Repository,
+    avec methodes "Keywords" (chapitre 8) et les 4 requetes JPQL (chapitre 12).
+  - Couche SERVICE (@Service, @Transactional) : CRUD + logique metier, le patron
+    de conception STRATEGY pour la tarification (chapitre Design Patterns / SOLID),
+    l'AFFECTATION / DESAFFECTATION (chapitre 9), la journalisation (@Slf4j),
+    et la validation metier.
+  - Couche WEB : 13 @RestController (CRUD + affectation + keyword + jpql) + un
+    gestionnaire d'erreurs global (@RestControllerAdvice) + des DTO valides
+    (Bean Validation) + la configuration CORS.
+  - Correction d'un bug d'encodage de application.properties.
+
+Le projet COMPILE sans erreur (mvnw clean compile = BUILD SUCCESS, 0 erreur).
+Il reste a le LANCER avec un MySQL demarre (voir section 8).
+
+
+------------------------------------------------------------------------------
+1. STRUCTURE FINALE DU PROJET (ce que tu vois dans IntelliJ)
+------------------------------------------------------------------------------
+tn.esprit.autoloc
+ |
+ +-- AutolocApiApplication.java          (point d'entree @SpringBootApplication)
+ |
+ +-- config
+ |     CorsConfig.java                    (autorise un front a appeler l'API)
+ |
+ +-- domain                              (les 9 entites + 5 enums - Ateliers 1 & 2)
+ |     Agence, Vehicule, Client, Reservation, Contrat, Paiement,
+ |     Maintenance, Employe, Equipement
+ |     StatutVehicule, CategorieVehicule, StatutReservation,
+ |     RoleEmploye, ModePaiement
+ |
+ +-- repository                          (chapitre 5 + 8 + 12)
+ |     IAgenceRepository, IVehiculeRepository, IClientRepository,
+ |     IReservationRepository, IContratRepository, IPaiementRepository,
+ |     IMaintenanceRepository, IEmployeRepository, IEquipementRepository
+ |
+ +-- service
+ |     IVehiculeService / VehiculeServiceImpl
+ |     IEmployeService  / EmployeServiceImpl
+ |     IKeywordService  / KeywordServiceImpl     (expose les keywords ch.8)
+ |     IJpqlService     / JpqlServiceImpl         (expose les requetes JPQL ch.12)
+ |     IAffectationService / AffectationServiceImpl  (chapitre 9, @Transactional)
+ |     VehiculeValidator        (validation metier)
+ |     JournalisationService    (@Slf4j, journalise les operations)
+ |     |
+ |     +-- tarification         (patron STRATEGY - Design Patterns / SOLID)
+ |           StrategieTarification         (interface commune)
+ |           TarificationStandard          ("STANDARD")
+ |           TarificationWeekend           ("WEEKEND", +20%)
+ |           TarificationLongueDuree       ("LONGUE_DUREE", -15% si >= 7 jours)
+ |           TarificationEntreprise        ("ENTREPRISE", -25%)
+ |           TarificationService           (choisit la bonne strategie)
+ |
+ +-- web
+       +-- controller                    (chapitre 6 - Spring MVC / REST)
+       |     AgenceRestController, VehiculeRestController, ClientRestController,
+       |     ReservationRestController, ContratRestController,
+       |     PaiementRestController, MaintenanceRestController,
+       |     EmployeRestController, EquipementRestController,
+       |     AffectationRestController, KeywordRestController, JpqlRestController,
+       |     GlobalExceptionHandler            (@RestControllerAdvice)
+       |
+       +-- dto                           (objets de transfert valides)
+             AgenceDTO, VehiculeDTO, ClientDTO, ReservationDTO, ContratDTO,
+             PaiementDTO, MaintenanceDTO, EmployeDTO, EquipementDTO
+
+Convention du cours respectee : une interface I<Nom>Service + une classe
+<Nom>ServiceImpl ; les repositories en I<Nom>Repository ; les controleurs en
+<Nom>RestController. C'est le meme schema que les slides Spring de l'ecole.
+
+
+------------------------------------------------------------------------------
+2. ETAT DES LIEUX : CE QUI ETAIT DEJA FAIT (avant mon intervention)
+------------------------------------------------------------------------------
+
+ATELIER 1 (Seance 2) - Projet Spring Boot + entites  --> ETAIT FAIT
+  - Projet Spring Boot/Maven, Java 17.
+  - pom.xml : Spring Web (webmvc), Spring Data JPA, MySQL Driver, Lombok,
+    Validation, DevTools.
+  - application.properties : MySQL (base autoloc_db, createDatabaseIfNotExist),
+    ddl-auto=update, show-sql.
+  - Les 9 entites + 5 enumerations.
+  - Lombok (@Getter/@Setter/@NoArgsConstructor/@AllArgsConstructor) -> chapitre 3.
+
+CHAPITRE 3 (Lombok)  --> ETAIT FAIT
+  - Getters/setters/constructeurs generes par Lombok.
+  - Bon choix : @Getter/@Setter CIBLES et PAS @Data. Raison (a l'oral) : @Data
+    genere equals/hashCode/toString sur TOUS les champs, y compris les
+    associations bidirectionnelles -> boucle infinie
+    (Vehicule -> reservations -> vehicule -> ...).
+
+ATELIER 2 / CHAPITRE 4 (Associations)  --> ETAIT FAIT
+   Agence  1 --- *  Vehicule      (OneToMany / ManyToOne)
+   Agence  1 --- *  Employe       (OneToMany / ManyToOne)
+   Vehicule * --- *  Equipement   (ManyToMany, table vehicule_equipement)
+   Vehicule 1 --- *  Reservation  (OneToMany / ManyToOne)
+   Vehicule 1 --- *  Maintenance  (OneToMany / ManyToOne)
+   Client   1 --- *  Reservation  (OneToMany / ManyToOne)
+   Reservation 1 --- 1 Contrat    (OneToOne)
+   Contrat  1 --- *  Paiement     (OneToMany / ManyToOne, cascade ALL + orphan)
+
+  Points de cours respectes :
+  - Le cote "owner" (porte la cle etrangere) n'a PAS de mappedBy ; le cote
+    inverse a mappedBy="nomDuChamp". Ex : Vehicule.agence est owner
+    (@JoinColumn id_agence) ; Agence.vehicules a mappedBy="agence".
+  - ManyToMany : Vehicule est owner avec @JoinTable(name="vehicule_equipement").
+  - OneToOne : Contrat porte la FK (@JoinColumn id_reservation, unique=true).
+
+
+------------------------------------------------------------------------------
+3. CE QUE J'AI AJOUTE / CORRIGE
+------------------------------------------------------------------------------
+
+A) CHAPITRE 5 - JpaRepository : package "repository"  --> AJOUTE
+   Avant : un seul fichier "RepoAgence.java" VIDE et casse. Je l'ai supprime.
+   Maintenant : une interface par entite, nommee I<Entite>Repository, annotee
+   @Repository, qui etend JpaRepository<Entite, Long>. (Voir section 6.)
+
+B) CHAPITRE 8 - Keywords : methodes derivees  --> AJOUTE
+   Des methodes "findBy..." dans chaque repository. Spring Data GENERE le code
+   a partir du NOM de la methode : aucune requete ecrite a la main.
+
+C) ATELIER JPQL (chapitre 12) - requetes @Query  --> AJOUTE
+   Dans IVehiculeRepository :
+     @Query("SELECT v FROM Vehicule v WHERE v.agence.idAgence = :idAgence")
+     List<Vehicule> getVehiculesByAgence(@Param("idAgence") Long idAgence);
+     @Query("SELECT v.agence.idAgence, COUNT(v) FROM Vehicule v
+             GROUP BY v.agence.idAgence")
+     List<Object[]> countVehiculesByAgence();
+   Dans IReservationRepository :
+     @Query("SELECT r FROM Reservation r WHERE r.client.idClient = :idClient")
+     List<Reservation> getReservationsByClient(@Param("idClient") Long idClient);
+     @Query("SELECT r.client.idClient, COUNT(r) FROM Reservation r
+             GROUP BY r.client.idClient")
+     List<Object[]> countReservationsByClient();
+
+   Keywords (ch.8) vs JPQL (ch.12) :
+   - Keywords : Spring devine la requete a partir du NOM de la methode.
+   - JPQL : TU ecris la requete. Obligatoire des que c'est complexe (COUNT +
+     GROUP BY). JPQL manipule les ENTITES et leurs ATTRIBUTS Java
+     (ex : v.agence.idAgence), pas les tables/colonnes SQL.
+
+D) COUCHE SERVICE (@Service)  --> AJOUTE
+   - IXxxService + XxxServiceImpl : la logique metier entre le controleur et le
+     repository. Separation des responsabilites (le controleur ne parle jamais
+     directement au repository).
+   - VehiculeServiceImpl : CRUD + retrieveVehiculesDisponibles() +
+     calculerCoutLocation() (utilise le patron Strategy, cf. E).
+   - KeywordServiceImpl / JpqlServiceImpl : exposent proprement les requetes des
+     repositories (ch.8 et ch.12) au reste de l'application.
+   - VehiculeValidator : regles metier (immatriculation/marque non vides, tarif
+     > 0) ; leve IllegalArgumentException -> traduite en HTTP 400 (cf. G).
+   - JournalisationService (@Slf4j) : log des creations/mises a jour/suppressions.
+
+E) PATRON STRATEGY - Tarification  --> AJOUTE (Design Patterns GoF + SOLID)
+   Probleme : le prix d'une location depend du TYPE de tarif (standard, weekend,
+   longue duree, entreprise). Un gros if/else serait fragile.
+   Solution (patron Strategy) :
+     - une interface StrategieTarification { BigDecimal calculerTarif(v, jours) }
+     - une classe par regle : TarificationStandard, TarificationWeekend,
+       TarificationLongueDuree, TarificationEntreprise, chacune @Component avec
+       un NOM de bean ("STANDARD", "WEEKEND", ...).
+     - TarificationService recoit de Spring une Map<String, StrategieTarification>
+       (Spring injecte toutes les strategies, la cle = le nom du bean) et choisit
+       la bonne selon le type demande.
+   Interet SOLID (Open/Closed) : pour ajouter un nouveau tarif, on CREE une
+   nouvelle classe @Component -> AUCUNE ligne a modifier ailleurs. C'est
+   l'argument cle a donner a l'oral.
+
+F) CHAPITRE 9 - Affectation / Desaffectation  --> AJOUTE
+   IAffectationService / AffectationServiceImpl, annote @Transactional :
+     - affecter/desaffecter Vehicule <-> Agence   (owner = Vehicule.agence)
+     - affecter/desaffecter Employe  <-> Agence   (owner = Employe.agence)
+     - affecter/desaffecter Equipement <-> Vehicule (ManyToMany, owner = Vehicule)
+     - affecter Contrat <-> Reservation           (owner = Contrat.reservation)
+   Regles du cours respectees :
+     - On modifie TOUJOURS le cote PROPRIETAIRE (celui qui porte la cle
+       etrangere), sinon le lien n'est pas persiste.
+     - @Transactional : tout reussit ou tout est annule (rollback).
+     - Desaffecter = couper le lien (setXxx(null) / remove), on ne SUPPRIME pas
+       l'entite.
+
+G) CHAPITRE 6 - Spring MVC / REST  --> AJOUTE
+   - 13 @RestController sous web/controller (routes /api/...). CRUD pour chaque
+     entite + controleurs dedies Affectation, Keyword, Jpql.
+   - Injection de dependances par @Autowired (le controleur recoit le service,
+     le service recoit le repository).
+   - GlobalExceptionHandler (@RestControllerAdvice) : traduit les exceptions en
+     reponses HTTP propres -> 404 (ressource absente), 400 (donnee invalide ou
+     echec de validation @Valid), 500 (erreur inattendue). Pratique a montrer
+     dans Postman.
+   - DTO (web/dto) + Bean Validation (@NotBlank, @NotNull, @Positive, @Email) :
+     on expose/valide des objets de transfert plutot que les entites brutes.
+   - CorsConfig : autorise un front (Angular :4200 / React :3000) a appeler l'API.
+
+H) CORRECTION BUG - application.properties  --> CORRIGE
+   Le fichier etait en Windows-1252 (accents dans les commentaires) : Maven, qui
+   lit les ressources en UTF-8, plantait avec "MalformedInputException: Input
+   length = 1". Reecrit en UTF-8 (commentaires sans accents), meme config.
+   (Si tu remets des accents dans ce fichier, enregistre-le bien en UTF-8.)
+
+
+------------------------------------------------------------------------------
+4. LA LOGIQUE & LE COURS DERRIERE CHAQUE COUCHE
+------------------------------------------------------------------------------
+
+4.1 POURQUOI DES COUCHES ? (architecture en couches)
+   Controller (web) -> Service (metier) -> Repository (acces donnees) -> BD.
+   Chaque couche a UNE responsabilite. Avantages : testable, maintenable, on
+   peut changer une couche sans casser les autres. Le controleur ne doit JAMAIS
+   appeler directement le repository : il passe par le service.
+
+4.2 POURQUOI UNE COUCHE "REPOSITORY" ? (chapitre 5)
+   - Avant Spring Data JPA : une classe DAO par entite avec le MEME code
+     repetitif (findById, findAll, save, delete...) = "boilerplate".
+   - Spring Data JPA : tu declares une INTERFACE qui etend JpaRepository<T, ID>,
+     Spring cree tout seul au demarrage une classe qui l'implemente (un "proxy").
+        T = type de l'entite (ex : Vehicule) ; ID = type de la cle (ici Long).
+   - Tu as GRATUITEMENT : save, findById, findAll, existsById, count,
+     deleteById, delete...
+   - Hierarchie (a l'oral) : Repository -> CrudRepository ->
+     PagingAndSortingRepository -> JpaRepository (le plus complet : flush,
+     saveAndFlush, deleteAllInBatch, tri...). On etend JpaRepository.
+
+4.3 LES "KEYWORDS" / QUERY METHODS (chapitre 8)
+   - Spring LIT LE NOM de la methode et en deduit la requete.
+   - Structure : findBy + <Attribut> + [MotCle] + [And/Or + ...]
+        findByStatut(x)                      -> WHERE statut = x
+        findByTarifJournalierLessThan(x)     -> WHERE tarifJournalier < x
+        findByTarifJournalierBetween(a,b)    -> WHERE tarifJournalier BETWEEN a AND b
+        findByMarqueContainingIgnoreCase(x)  -> WHERE lower(marque) LIKE lower('%x%')
+        findByDateFinIsNull()                -> WHERE dateFin IS NULL
+        countByStatut(x)                     -> SELECT count(*) WHERE statut = x
+        findByStatutAndCategorie(a,b)        -> WHERE statut = a AND categorie = b
+   - TRAVERSER UNE ASSOCIATION (important) :
+        findByAgenceIdAgence(id) = Vehicule dont .agence.idAgence = id.
+        findByClientEmail(email) = Reservation dont client.email = email.
+   - Le NOM doit matcher EXACTEMENT les champs Java. Une faute => erreur au
+     DEMARRAGE (Spring valide les repositories au boot) : lancer l'appli = valider.
+
+4.4 RAPPELS JPA / HIBERNATE (socle Ateliers 1 & 2)
+   - @Entity = table ; @Id = cle primaire.
+   - @GeneratedValue(IDENTITY) : id auto-incremente par MySQL (AUTO_INCREMENT).
+   - @Enumerated(EnumType.STRING) : enum stocke en TEXTE ("DISPONIBLE"), lisible.
+   - ddl-auto=update : Hibernate cree/complete les tables au demarrage (dev only).
+   - cascade : propage parent -> enfant (ALL/PERSIST/REMOVE).
+   - orphanRemoval=true : enfant retire de la collection = supprime en base.
+   - fetch : LAZY (charge a l'acces) vs EAGER (charge tout de suite).
+     Par defaut : OneToMany & ManyToMany = LAZY ; ManyToOne & OneToOne = EAGER.
+
+4.5 @Transactional (chapitre 9)
+   Une methode @Transactional s'execute dans UNE transaction : si une exception
+   survient au milieu, tout est annule (rollback). Indispensable quand une
+   operation metier touche plusieurs enregistrements (affectation).
+
+
+------------------------------------------------------------------------------
+5. INJECTION DE DEPENDANCES (IoC/DI) - comprendre @Autowired
+------------------------------------------------------------------------------
+- IoC = "Inversion of Control" : ce n'est pas TOI qui fais "new", c'est Spring
+  qui CREE les objets (les "beans") et te les FOURNIT.
+- Un bean = une classe annotee @Component / @Service / @Repository / @Controller
+  (ou @RestController), detectee automatiquement au demarrage.
+- @Autowired demande a Spring d'injecter le bean dont on a besoin.
+  Ex : VehiculeServiceImpl @Autowired IVehiculeRepository -> Spring injecte le
+  proxy du repository. Le controleur @Autowired IVehiculeService -> Spring
+  injecte VehiculeServiceImpl (la seule implementation de l'interface).
+- Cas elegant du projet : TarificationService recoit Map<String,
+  StrategieTarification> -> Spring met TOUTES les strategies dans la map,
+  avec comme cle le nom de chaque bean. C'est de l'injection + Strategy.
+
+
+------------------------------------------------------------------------------
+6. DETAIL DES METHODES PAR REPOSITORY
+------------------------------------------------------------------------------
+Toutes heritent du CRUD complet de JpaRepository. En plus :
+
+IVehiculeRepository
+  findByStatut(StatutVehicule)                 : vehicules par statut (DISPONIBLE...)
+  findByCategorie(CategorieVehicule)           : par categorie (SUV...)
+  findByImmatriculation(String)                : un vehicule par sa plaque
+  findByMarqueContainingIgnoreCase(String)     : recherche par marque (contient)
+  findByTarifJournalierLessThan(BigDecimal)    : tarif < valeur
+  findByTarifJournalierBetween(min,max)        : tarif dans un intervalle
+  findByStatutAndCategorie(statut,categorie)   : deux criteres combines
+  findByAgenceIdAgence(Long)                   : vehicules d'une agence (association)
+  countByStatut(StatutVehicule)                : nombre de vehicules par statut
+  [JPQL] getVehiculesByAgence(Long)            : vehicules d'une agence (@Query)
+  [JPQL] countVehiculesByAgence()              : nb de vehicules par agence (GROUP BY)
+
+IReservationRepository
+  findByStatut(StatutReservation)              : reservations par statut
+  findByClientIdClient(Long)                   : reservations d'un client
+  findByClientEmail(String)                    : reservations via l'email du client
+  findByVehiculeIdVehicule(Long)               : reservations d'un vehicule
+  findByDateDebutBetween(from,to)              : reservations sur une periode
+  findByClientIdClientAndStatut(id,statut)     : client + statut combines
+  [JPQL] getReservationsByClient(Long)         : reservations d'un client (@Query)
+  [JPQL] countReservationsByClient()           : nb de reservations par client (GROUP BY)
+
+IClientRepository
+  findByEmail(String)                          : un client par email
+  findByNumPermis(String)                      : un client par numero de permis
+  findByNomContainingIgnoreCase(String)        : recherche par nom
+  findByDateInscriptionAfter(LocalDate)        : clients inscrits apres une date
+
+IAgenceRepository
+  findByVille(String)                          : agences d'une ville
+  findByNomContainingIgnoreCase(String)        : recherche par nom
+
+IEmployeRepository
+  findByRole(RoleEmploye)                       : employes par role (AGENT/MANAGER)
+  findByAgenceIdAgence(Long)                    : employes d'une agence
+  findByNomContainingIgnoreCase(String)         : recherche par nom
+
+IContratRepository
+  findByValide(boolean)                         : contrats valides / non valides
+  findByMontantTotalGreaterThan(BigDecimal)     : contrats au-dessus d'un montant
+  findByDateSignatureBetween(from,to)           : contrats signes sur une periode
+  findByReservationIdReservation(Long)          : le contrat d'une reservation
+
+IPaiementRepository
+  findByModePaiement(ModePaiement)              : paiements par mode (CARTE...)
+  findByMontantGreaterThan(BigDecimal)          : paiements au-dessus d'un montant
+  findByContratIdContrat(Long)                  : paiements d'un contrat
+
+IMaintenanceRepository
+  findByVehiculeIdVehicule(Long)                : maintenances d'un vehicule
+  findByDateFinIsNull()                         : maintenances EN COURS (non finies)
+  findByDateDebutBetween(from,to)               : maintenances sur une periode
+
+IEquipementRepository
+  findByLibelle(String)                         : un equipement par libelle exact
+  findByLibelleContainingIgnoreCase(String)     : recherche par libelle
+
+
+------------------------------------------------------------------------------
+7. LES ENDPOINTS REST (pour tester dans Postman / navigateur)
+------------------------------------------------------------------------------
+CRUD standard (meme schema pour chaque entite) :
+  POST   /api/vehicules            : creer     (corps JSON)
+  PUT    /api/vehicules            : modifier   (corps JSON avec l'id)
+  GET    /api/vehicules            : lister tout
+  GET    /api/vehicules/{id}       : lire un
+  DELETE /api/vehicules/{id}       : supprimer
+  (idem : /api/agences, /api/clients, /api/reservations, /api/contrats,
+   /api/paiements, /api/maintenances, /api/employes, /api/equipements)
+
+Vehicule - en plus :
+  GET /api/vehicules/disponibles
+  GET /api/vehicules/{id}/cout?jours=10&type=LONGUE_DUREE   (patron Strategy)
+
+Employe - en plus :
+  GET /api/employes/role/{role}            (ex : /role/MANAGER)
+
+Affectation (chapitre 9) :
+  PUT    /api/affectations/vehicule/{idV}/agence/{idA}
+  DELETE /api/affectations/vehicule/{idV}/agence
+  PUT    /api/affectations/employe/{idE}/agence/{idA}
+  DELETE /api/affectations/employe/{idE}/agence
+  PUT    /api/affectations/equipement/{idEq}/vehicule/{idV}
+  DELETE /api/affectations/equipement/{idEq}/vehicule/{idV}
+  PUT    /api/affectations/contrat/{idC}/reservation/{idR}
+
+Keyword (chapitre 8) :
+  GET /api/keyword/vehicules/statut/{statut}
+  GET /api/keyword/vehicules/categorie/{categorie}
+  GET /api/keyword/vehicules/marque?marque=Renault
+  GET /api/keyword/vehicules/tarif-max?max=100
+  GET /api/keyword/vehicules/statut/{statut}/count
+  GET /api/keyword/reservations/client/{idClient}
+  GET /api/keyword/reservations/email?email=...
+
+JPQL (chapitre 12) :
+  GET /api/jpql/vehicules/agence/{idAgence}
+  GET /api/jpql/vehicules/count-par-agence
+  GET /api/jpql/reservations/client/{idClient}
+  GET /api/jpql/reservations/count-par-client
+
+
+------------------------------------------------------------------------------
+8. COMMENT LANCER / VERIFIER
+------------------------------------------------------------------------------
+1. Demarrer MySQL (localhost:3306). La base autoloc_db se cree toute seule
+   (createDatabaseIfNotExist=true). Si root a un mot de passe, remplis
+   spring.datasource.password= dans application.properties.
+2. Dans IntelliJ : lancer AutolocApiApplication (Run).
+3. Dans la console tu dois voir :
+     - "Started AutolocApiApplication in ... seconds"
+     - les "create table ..." (show-sql=true).
+   Si une methode findBy... etait mal nommee, l'appli REFUSERAIT de demarrer :
+   donc demarrer = valider repositories + injection de toutes les couches.
+4. Tester dans Postman (voir section 7) ou le navigateur pour les GET.
+5. Verifier dans MySQL que les tables + la table vehicule_equipement existent.
+
+Etat verifie de mon cote :
+   - "mvnw clean compile" : BUILD SUCCESS, 0 erreur. Toutes les couches compilent
+     (config, domain, repository, service, service/tarification, web/controller,
+     web/dto).
+   - Je n'ai pas pu lancer l'appli ici (pas de MySQL dans cet environnement) :
+     c'est l'etape finale a faire sur ta machine.
+
+Commits Git suggeres (demandes par les ateliers) :
+     git add .
+     git commit -m "Chapitre 5 : repositories JpaRepository (I...Repository)"
+     git commit -m "Chapitre 8 : methodes keywords + Atelier JPQL (ch.12)"
+     git commit -m "Couche service + patron Strategy (tarification)"
+     git commit -m "Chapitre 9 : affectation/desaffectation (@Transactional)"
+     git commit -m "Chapitre 6 : controleurs REST + DTO + gestion erreurs + CORS"
+     git commit -m "Fix: application.properties en UTF-8 (compilation Maven)"
+
+
+------------------------------------------------------------------------------
+9. CE QU'IL FAUT SAVOIR EXPLIQUER (points typiques a l'oral)
+------------------------------------------------------------------------------
+- Architecture en couches : Controller -> Service -> Repository -> BD, et
+  pourquoi (responsabilites separees, testabilite).
+- Pourquoi JpaRepository et pas une classe DAO ? -> plus de boilerplate, Spring
+  genere l'implementation (CRUD).
+- CrudRepository vs JpaRepository ? -> JpaRepository ajoute pagination, tri, JPA.
+- Query method : Spring parse le NOM et construit la requete ; le nom doit
+  matcher les attributs. Traverser une association : findByAgenceIdAgence.
+- Keywords vs JPQL : nom de methode (simple) vs @Query ecrite (complexe, GROUP BY).
+- @Getter/@Setter et pas @Data sur des entites avec relations -> eviter les
+  boucles infinies toString/equals/hashCode.
+- IDENTITY vs SEQUENCE ? -> IDENTITY delegue a l'AUTO_INCREMENT MySQL.
+- LAZY vs EAGER ? -> quand charger les donnees liees (voir 4.4).
+- IoC / @Autowired : c'est Spring qui cree et injecte les beans (voir section 5).
+- Patron STRATEGY + Open/Closed : ajouter un tarif = une nouvelle classe
+  @Component, zero modification ailleurs.
+- Affectation : toujours sur le cote PROPRIETAIRE + @Transactional (ch.9).
+- @RestControllerAdvice : centraliser la gestion des erreurs -> codes HTTP propres.
+
+------------------------------------------------------------------------------
+ FIN DU RAPPORT
+------------------------------------------------------------------------------
